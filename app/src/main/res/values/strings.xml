@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">DBL Equip Scanner</string>
+    <string name="accessibility_service_desc">Permet à DBL Equip Scanner d\'exécuter les gestes d\'amélioration d\'équipements uniquement lorsque vous activez le mode Auto depuis le HUD.</string>
 </resources>

@@ -13,6 +13,12 @@ object ScanStateBus {
     private val _isPaused = MutableStateFlow(false)
     val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
 
+    private val _isAutoActive = MutableStateFlow(false)
+    val isAutoActive: StateFlow<Boolean> = _isAutoActive.asStateFlow()
+
+    private val _autoStatusText = MutableStateFlow("")
+    val autoStatusText: StateFlow<String> = _autoStatusText.asStateFlow()
+
     private val _lastResult = MutableStateFlow<EvaluationResult?>(null)
     val lastResult: StateFlow<EvaluationResult?> = _lastResult.asStateFlow()
 
@@ -34,6 +40,14 @@ object ScanStateBus {
 
     fun setPaused(paused: Boolean) {
         _isPaused.value = paused
+    }
+
+    fun setAutoActive(active: Boolean) {
+        _isAutoActive.value = active
+    }
+
+    fun setAutoStatusText(text: String) {
+        _autoStatusText.value = text
     }
 
     fun publishResult(result: EvaluationResult, ocrSnippet: String) {
@@ -58,6 +72,8 @@ object ScanStateBus {
     fun clear() {
         _isRunning.value = false
         _isPaused.value = false
+        _isAutoActive.value = false
+        _autoStatusText.value = ""
         _attemptCount.value = 0
     }
 }

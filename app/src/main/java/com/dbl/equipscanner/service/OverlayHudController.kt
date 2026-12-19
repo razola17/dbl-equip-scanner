@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.dbl.equipscanner.R
 import com.dbl.equipscanner.data.SlotRoiConfig
+import com.dbl.equipscanner.engine.GridScanConfig
 import com.dbl.equipscanner.model.EvaluationResult
 import com.dbl.equipscanner.model.ScanStep
 import com.dbl.equipscanner.ui.CalibrationGuideView
@@ -22,11 +23,12 @@ import kotlin.math.abs
 
 /**
  * Contrôleur de la bulle / panneau HUD flottant au-dessus de Dragon Ball Legends.
- * Lecture seule : aucune interaction tactile n'est injectée dans le jeu.
+ * Affiche l'état en direct, le bouton d'arrêt d'urgence AUTO et la mire de calibration.
  */
 class OverlayHudController(
     private val context: Context,
     private val onTogglePause: () -> Unit,
+    private val onToggleAuto: () -> Unit,
     private val onScanNow: () -> Unit,
     private val onStopService: () -> Unit
 ) {
@@ -43,6 +45,8 @@ class OverlayHudController(
     private var tvResources: TextView? = null
     private var tvAlert: TextView? = null
     private var tvAction: TextView? = null
+    private var tvAutoStats: TextView? = null
+    private var btnAuto: Button? = null
     private var btnPause: Button? = null
     private var btnGuide: Button? = null
     private var bodyContainer: LinearLayout? = null
@@ -79,12 +83,15 @@ class OverlayHudController(
         tvResources = view.findViewById(R.id.tvHudResources)
         tvAlert = view.findViewById(R.id.tvHudAlert)
         tvAction = view.findViewById(R.id.tvHudAction)
+        tvAutoStats = view.findViewById(R.id.tvHudAutoStats)
+        btnAuto = view.findViewById(R.id.btnHudAuto)
         btnPause = view.findViewById(R.id.btnHudPause)
         btnGuide = view.findViewById(R.id.btnHudGuide)
         bodyContainer = view.findViewById(R.id.hudBodyContainer)
         headerBar = view.findViewById(R.id.hudHeaderBar)
 
         view.findViewById<Button>(R.id.btnHudScanNow).setOnClickListener { onScanNow() }
+        btnAuto?.setOnClickListener { onToggleAuto() }
         btnPause?.setOnClickListener { onTogglePause() }
         view.findViewById<Button>(R.id.btnHudClose).setOnClickListener { onStopService() }
         btnGuide?.setOnClickListener { toggleGuide() }
@@ -135,7 +142,12 @@ class OverlayHudController(
         params = lp
     }
 
-    fun update(result: EvaluationResult, isPaused: Boolean) {
+    fun update(
+        result: EvaluationResult,
+        isPaused: Boolean,
+        isAutoActive: Boolean = false,
+        autoStats: String = ""
+    ) {
         val badgeColor = when {
             isPaused -> Color.parseColor("#B0BEC5")
             result.step == ScanStep.PAUSE || result.step == ScanStep.STOP_UNCERTAIN ->
@@ -145,10 +157,10 @@ class OverlayHudController(
             else -> Color.parseColor("#80D8FF")
         }
 
-        val stepText = if (isPaused) {
-            "EN PAUSE"
-        } else {
-            result.step.labelFr.uppercase()
+        val stepText = when {
+            isPaused -> "EN PAUSE"
+            isAutoActive -> "AUTO · ${result.step.labelFr.uppercase()}"
+            else -> result.step.labelFr.uppercase()
         }
         tvStep?.text = "● $stepText"
         tvStep?.setTextColor(badgeColor)
@@ -166,11 +178,21 @@ class OverlayHudController(
         }
 
         tvAction?.text = "→ ${result.recommendedAction}"
+        tvAutoStats?.text = if (isAutoActive) {
+            "Auto : ACTIF${if (autoStats.isNotBlank()) " · $autoStats" else ""}"
+        } else {
+            "Auto : OFF${if (autoStats.isNotBlank()) " · $autoStats" else ""}"
+        }
+        btnAuto?.text = if (isAutoActive) "STOP AUTO" else "Lancer AUTO"
+        btnAuto?.setBackgroundColor(
+            if (isAutoActive) Color.parseColor("#DC2626") else Color.parseColor("#16A34A")
+        )
         btnPause?.text = if (isPaused) "Reprendre" else "Pause"
     }
 
-    fun updateGuideRoi(roi: SlotRoiConfig) {
+    fun updateGuideConfig(roi: SlotRoiConfig, grid: GridScanConfig) {
         guideView?.roiConfig = roi
+        guideView?.gridConfig = grid
     }
 
     private fun toggleGuide() {

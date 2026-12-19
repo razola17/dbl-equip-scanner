@@ -108,10 +108,34 @@
             android:textColor="#69F0AE"
             android:textSize="11sp" />
 
+        <TextView
+            android:id="@+id/tvHudAutoStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Auto : OFF"
+            android:textColor="#FFD740"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btnHudAuto"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:layout_marginTop="5dp"
+            android:backgroundTint="#16A34A"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="Lancer AUTO"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:orientation="horizontal">
 
             <Button

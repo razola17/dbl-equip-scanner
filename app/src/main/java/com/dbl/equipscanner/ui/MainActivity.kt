@@ -24,6 +24,7 @@ import com.dbl.equipscanner.data.SlotRoiConfig
 import com.dbl.equipscanner.databinding.ActivityMainBinding
 import com.dbl.equipscanner.engine.DblRuleEngine
 import com.dbl.equipscanner.engine.EquipmentRecommender
+import com.dbl.equipscanner.service.AutoUpgradeAccessibilityService
 import com.dbl.equipscanner.service.ScanHistoryStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.dbl.equipscanner.model.CharacterRole
@@ -123,6 +124,12 @@ class MainActivity : AppCompatActivity() {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         binding.spinnerRole.adapter = roleAdapter
+
+        val grid = prefs.loadGridConfig()
+        binding.etGridCols.setText(grid.cols.toString())
+        binding.etGridRows.setText(grid.rows.toString())
+        binding.etAutoDelayMs.setText(grid.actionDelayMs.toString())
+        binding.etGridMaxPages.setText(grid.maxPages.toString())
     }
 
     private fun wireActions() {
@@ -215,6 +222,71 @@ class MainActivity : AppCompatActivity() {
             ScanStateBus.requestResetAttempts()
             Toast.makeText(this, "Compteur de tentatives remis à 0.", Toast.LENGTH_SHORT).show()
         }
+
+        binding.btnEnableA11y.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        binding.btnSaveGrid.setOnClickListener {
+            val cols = binding.etGridCols.text?.toString()?.toIntOrNull() ?: 5
+            val rows = binding.etGridRows.text?.toString()?.toIntOrNull() ?: 3
+            val delayMs = binding.etAutoDelayMs.text?.toString()?.toLongOrNull() ?: 1600L
+            val maxPages = binding.etGridMaxPages.text?.toString()?.toIntOrNull() ?: 10
+            prefs.saveGridConfig(cols, rows, delayMs, maxPages)
+            ScanStateBus.publishRoiPreview(currentRoiFromSliders())
+            Toast.makeText(this, "Grille et cadence enregistrées.", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnToggleAutoMain.setOnClickListener {
+            if (ScanStateBus.isAutoActive.value) {
+                sendToggleAutoToService()
+                return@setOnClickListener
+            }
+            if (!AutoUpgradeAccessibilityService.isEnabled()) {
+                Toast.makeText(
+                    this,
+                    "Activez d'abord le service Accessibilité pour DBL Equip Scanner.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            if (!ScanStateBus.isRunning.value) {
+                Toast.makeText(
+                    this,
+                    "Démarrez d'abord le scan d'écran avant de lancer AUTO.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+            if (!prefs.isAutoRiskAccepted()) {
+                showAutoRiskDialog()
+            } else {
+                sendToggleAutoToService()
+            }
+        }
+    }
+
+    private fun showAutoRiskDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Avertissement — Automatisation tactile")
+            .setMessage(
+                "L'automatisation des clics dans Dragon Ball Legends peut enfreindre les conditions d'utilisation de Bandai Namco et exposer votre compte à une sanction (bannissement).\n\n" +
+                    "Les garde-fous restent actifs avant chaque action : zéro Cristaux du temps, Slot 1 vert bloqué, pause si gommes < 30 / zénis < 150M / âmes < 500 / vente / erreur réseau > 15s / 50 tentatives.\n\n" +
+                    "Voulez-vous vraiment activer le mode AUTO sous votre responsabilité ?"
+            )
+            .setPositiveButton("J'accepte et je lance") { _, _ ->
+                prefs.setAutoRiskAccepted(true)
+                sendToggleAutoToService()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun sendToggleAutoToService() {
+        val intent = Intent(this, ScreenScanService::class.java).apply {
+            action = ScreenScanService.ACTION_TOGGLE_AUTO
+        }
+        startService(intent)
     }
 
     private fun currentRoiFromSliders(): SlotRoiConfig {
@@ -295,6 +367,26 @@ class MainActivity : AppCompatActivity() {
                     "Tentatives détectées (session) : $count (prochaine pause dans ${50 - mod})"
             }
         }
+        lifecycleScope.launch {
+            ScanStateBus.isAutoActive.collectLatest { active ->
+                updateAutoUi(active, ScanStateBus.autoStatusText.value)
+            }
+        }
+        lifecycleScope.launch {
+            ScanStateBus.autoStatusText.collectLatest { text ->
+                updateAutoUi(ScanStateBus.isAutoActive.value, text)
+            }
+        }
+    }
+
+    private fun updateAutoUi(active: Boolean, statusText: String) {
+        val a11yOk = AutoUpgradeAccessibilityService.isEnabled()
+        val a11yLabel = if (a11yOk) "OK" else "désactivée"
+        val modeLabel = if (active) "ACTIF" else "OFF"
+        val extra = if (statusText.isNotBlank()) "\n$statusText" else ""
+        binding.tvAutoStatus.text = "Accessibilité : $a11yLabel · Auto : $modeLabel$extra"
+        binding.btnEnableA11y.text = if (a11yOk) "Accessibilité OK" else "Activer Accessibilité"
+        binding.btnToggleAutoMain.text = if (active) "STOP AUTO" else "Lancer AUTO"
     }
 
     private fun updatePermissionUi() {
@@ -305,6 +397,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Étape 1 : autorisez l'overlay flottant pour afficher le HUD sur le jeu."
         }
+        updateAutoUi(ScanStateBus.isAutoActive.value, ScanStateBus.autoStatusText.value)
     }
 
     private fun runTop3Recommendation() {

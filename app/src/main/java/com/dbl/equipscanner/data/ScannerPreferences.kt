@@ -2,6 +2,7 @@ package com.dbl.equipscanner.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.dbl.equipscanner.engine.GridScanConfig
 import com.dbl.equipscanner.model.EquipmentRank
 import com.dbl.equipscanner.model.SafetyThresholds
 
@@ -102,6 +103,27 @@ class ScannerPreferences(context: Context) {
 
     fun getWhitelistRaw(): String = prefs.getString(KEY_WHITELIST, "") ?: ""
 
+    fun isAutoRiskAccepted(): Boolean = prefs.getBoolean(KEY_AUTO_RISK_ACCEPTED, false)
+    fun setAutoRiskAccepted(accepted: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_RISK_ACCEPTED, accepted).apply()
+    }
+
+    fun loadGridConfig(): GridScanConfig = GridScanConfig(
+        cols = prefs.getInt(KEY_GRID_COLS, 5).coerceIn(2, 8),
+        rows = prefs.getInt(KEY_GRID_ROWS, 3).coerceIn(1, 6),
+        actionDelayMs = prefs.getLong(KEY_AUTO_DELAY_MS, 1600L).coerceIn(800L, 6000L),
+        maxPages = prefs.getInt(KEY_GRID_MAX_PAGES, 10).coerceIn(1, 40)
+    )
+
+    fun saveGridConfig(cols: Int, rows: Int, actionDelayMs: Long, maxPages: Int) {
+        prefs.edit()
+            .putInt(KEY_GRID_COLS, cols.coerceIn(2, 8))
+            .putInt(KEY_GRID_ROWS, rows.coerceIn(1, 6))
+            .putLong(KEY_AUTO_DELAY_MS, actionDelayMs.coerceIn(800L, 6000L))
+            .putInt(KEY_GRID_MAX_PAGES, maxPages.coerceIn(1, 40))
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "dbl_equip_scanner_prefs"
         private const val KEY_MIN_ERASERS = "min_erasers"
@@ -122,5 +144,10 @@ class ScannerPreferences(context: Context) {
         private const val KEY_ROI_S3_X = "roi_s3_x"
         private const val KEY_ROI_Y = "roi_y"
         private const val KEY_ROI_RADIUS = "roi_radius"
+        private const val KEY_AUTO_RISK_ACCEPTED = "auto_risk_accepted"
+        private const val KEY_GRID_COLS = "grid_cols"
+        private const val KEY_GRID_ROWS = "grid_rows"
+        private const val KEY_AUTO_DELAY_MS = "auto_delay_ms"
+        private const val KEY_GRID_MAX_PAGES = "grid_max_pages"
     }
 }

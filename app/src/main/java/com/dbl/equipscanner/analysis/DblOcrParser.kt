@@ -1,11 +1,14 @@
 package com.dbl.equipscanner.analysis
 
+import com.dbl.equipscanner.model.ActionButton
 import com.dbl.equipscanner.model.CharacterRole
 import com.dbl.equipscanner.model.CharacterSnapshot
 import com.dbl.equipscanner.model.EquipmentCategory
 import com.dbl.equipscanner.model.EquipmentRank
+import com.dbl.equipscanner.model.OcrLineBox
 import com.dbl.equipscanner.model.ResourceStock
 import com.dbl.equipscanner.model.ScanFrameData
+import com.dbl.equipscanner.model.ScreenKind
 import com.dbl.equipscanner.model.SlotColor
 import com.dbl.equipscanner.model.SlotState
 import java.util.Locale
@@ -63,7 +66,10 @@ object DblOcrParser {
         blurThreshold: Double = 28.0,
         forceUltraBonanza: Boolean = false,
         pvpPriorityMode: Boolean = true,
-        timestampMs: Long = System.currentTimeMillis()
+        timestampMs: Long = System.currentTimeMillis(),
+        lineBoxes: List<OcrLineBox> = emptyList(),
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
     ): ScanFrameData {
         val text = rawText.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
         val lower = text.lowercase(Locale.FRENCH)
@@ -176,6 +182,8 @@ object DblOcrParser {
         val charColor = detectElementColor(lower)
         val tags = KNOWN_TAGS.filter { lower.contains(it.lowercase(Locale.FRENCH)) }
         val hasPureStat = containsAny(lower, "pure", "pures", "par membre", "per battle member")
+        val detectedButtons = detectActionButtons(lineBoxes)
+        val screenKind = detectScreenKind(lower, hasBlockingPopup, detectedButtons)
 
         return ScanFrameData(
             timestampMs = timestampMs,
@@ -204,8 +212,57 @@ object DblOcrParser {
             slots = slots,
             resources = resources,
             rawOcrText = rawText,
-            sharpnessScore = sharpnessScore
+            sharpnessScore = sharpnessScore,
+            screenKind = screenKind,
+            detectedButtons = detectedButtons,
+            screenWidth = screenWidth,
+            screenHeight = screenHeight
         )
+    }
+
+    private fun detectActionButtons(lineBoxes: List<OcrLineBox>): Map<ActionButton, OcrLineBox> {
+        val map = mutableMapOf<ActionButton, OcrLineBox>()
+        for (box in lineBoxes) {
+            val l = box.text.trim().lowercase(Locale.FRENCH)
+            if (l.isEmpty() || l.length > 34) continue
+            when {
+                containsAny(l, "amélioration sécurisée", "amelioration securisee", "secure upgrade", "garantie", "guaranteed") ->
+                    map.putIfAbsent(ActionButton.SECURE_UPGRADE, box)
+                containsAny(l, "gomme dorée", "gomme doree", "golden eraser", "slot remover") ->
+                    map.putIfAbsent(ActionButton.GOLDEN_ERASER, box)
+                containsAny(l, "re-améliorer", "reaméliorer", "reameliorer", "relancer", "reupgrade", "batch reupgrade") ->
+                    map.putIfAbsent(ActionButton.REUPGRADE, box)
+                containsAny(l, "débloquer", "debloquer", "unlock") ->
+                    map.putIfAbsent(ActionButton.UNLOCK_SLOT, box)
+                containsAny(l, "améliorer", "ameliorer", "renforcer", "enhance", "upgrade") ->
+                    map.putIfAbsent(ActionButton.ENHANCE, box)
+                containsAny(l, "annuler", "cancel", "non", "no") ->
+                    map.putIfAbsent(ActionButton.CANCEL, box)
+                containsAny(l, "confirmer", "valider", "confirm", "ok", "oui", "yes", "exécuter", "executer") ->
+                    map.putIfAbsent(ActionButton.CONFIRM, box)
+                containsAny(l, "fermer", "close") ->
+                    map.putIfAbsent(ActionButton.CLOSE, box)
+                containsAny(l, "retour", "back") ->
+                    map.putIfAbsent(ActionButton.BACK, box)
+            }
+        }
+        return map
+    }
+
+    private fun detectScreenKind(
+        lower: String,
+        hasBlockingPopup: Boolean,
+        buttons: Map<ActionButton, OcrLineBox>
+    ): ScreenKind = when {
+        hasBlockingPopup -> ScreenKind.POPUP
+        containsAny(lower, "re-améliorer", "reameliorer", "reupgrade", "taux de réussite", "amélioration sécurisée", "amelioration securisee", "secure upgrade", "gommes utilisées") ->
+            ScreenKind.REUPGRADE_SCREEN
+        containsAny(lower, "emplacement 1", "emplacement 2", "emplacement 3", "slot 1", "slot 2", "slot 3") ||
+            (ActionButton.REUPGRADE in buttons || ActionButton.ENHANCE in buttons) ->
+            ScreenKind.EQUIPMENT_DETAIL
+        containsAny(lower, "liste d'équipements", "liste d’équipements", "équipements", "equipments", "trier", "filtrer", "filter", "sort", "capacité", "capacity") ->
+            ScreenKind.EQUIPMENT_BOX
+        else -> ScreenKind.UNKNOWN
     }
 
     /**

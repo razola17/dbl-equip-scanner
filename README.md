@@ -2,13 +2,18 @@
 
 Application Android **en lecture seule** qui scanne votre écran en direct pendant *Dragon Ball Legends*, analyse les équipements via **OCR hors-ligne (Google ML Kit)** + détection colorimétrique HSV des emplacements, et affiche un **HUD flottant compact** appliquant toutes vos règles de sécurité et d'optimisation vers **Z, Z+ et Divin**.
 
-> **100 % hors-ligne & lecture seule :** aucune permission `INTERNET`, aucun clic automatique injecté, aucune modification mémoire du jeu.
+> **100 % hors-ligne :** aucune permission `INTERNET`. L'automatisation tactile (`AccessibilityService`) est **désactivée par défaut** et ne fonctionne que lorsque vous l'activez explicitement depuis le HUD après avoir accepté l'avertissement.
+>
+> **Avertissement compte :** l'automatisation des clics dans *Dragon Ball Legends* peut enfreindre les conditions d'utilisation de Bandai Namco et exposer le compte à une sanction (bannissement).
 
 ---
 
 ## Fonctionnalités incluses
 
 1. **Capture d'écran en direct (`MediaProjection`)** — Foreground Service compatible Android 10 à 15 (`foregroundServiceType="mediaProjection"` + callback obligatoire).
+2. **Auto-amélioration tactile (`AutoUpgradeAccessibilityService` + `AutoUpgradePlanner`)** :
+   - Parcourt automatiquement la **grille de la boîte d'équipements** (page par page avec défilement), ouvre chaque pièce, passe les **Slot 1 verts** (retour liste), débloque **S2 puis S3**, lance **Améliorer / Relancer / Sécurisée** grâce aux **coordonnées OCR exactes** des boutons (ML Kit `boundingBox`).
+   - **Arrêt d'urgence immédiat** (`STOP AUTO` sur le HUD) et garde-fous absolus avant chaque geste : zéro Cristaux du temps, zéro vente auto, pause sur `< 30` gommes / `< 150 M` zénis / `< 500` âmes / erreur réseau `> 15 s` / boîte pleine / écran flou / pop-up / **50 tentatives** / gomme dorée (`< 3 %`).
 2. **Détection anti-erreur** :
    - Mesure de netteté (variance du Laplacien) → **STOP** si image floue.
    - Détection OCR (FR & EN) des pop-ups bloquants, erreurs réseau (minuteur `> 15 s`), boîte pleine, dialogue de vente et demandes de Cristaux du temps.
@@ -87,5 +92,7 @@ Aucun SDK Android / JDK n'étant installé sur ce poste, vous avez **deux option
 3. Appuyez sur **Autoriser overlay** et activez *« Autoriser l'affichage par-dessus d'autres applications »*.
 4. Appuyez sur **Démarrer scan**, acceptez la capture d'écran (option *« Tout l'écran »* sur Android 14/15).
 5. Ouvrez *Dragon Ball Legends* sur une fiche d'équipement, puis touchez **Mire** sur le HUD flottant :
-   - Si les 3 cercles bleus `S1 / S2 / S3` ne tombent pas sur les pastilles de couleur de votre téléphone, ajustez **Hauteur Y**, **Position X de S1** et **Espacement** dans l'app puis enregistrez.
-6. Utilisez **Simuler un diagnostic** dans l'app pour tester vos seuils à tout moment.
+   - Les cercles **cyan (`S1 / S2 / S3`)** servent à lire la couleur des pastilles ; ajustez **Hauteur Y**, **Position X de S1** et **Espacement** si besoin.
+   - Les cercles **ambre (`1..15`)** montrent les cases de la grille ouvertes en mode **AUTO**.
+6. *(Optionnel — Mode AUTO)* : dans l'app, appuyez sur **Activer Accessibilité** → activez **DBL Equip Scanner** dans les paramètres Android *(sur Android 13–15, si l'option est grisée pour un APK installé hors Play Store : Paramètres → Applications → DBL Equip Scanner → ⋮ → **Autoriser les paramètres restreints**)*, puis ouvrez la boîte d'équipements et touchez **Lancer AUTO**. Touchez **STOP AUTO** à tout moment pour couper immédiatement.
+7. Utilisez **Simuler un diagnostic** dans l'app pour tester vos seuils à tout moment.

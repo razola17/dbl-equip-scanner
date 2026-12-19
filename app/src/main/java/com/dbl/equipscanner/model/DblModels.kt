@@ -45,6 +45,32 @@ enum class ScanStep(val labelFr: String) {
     STOP_UNCERTAIN("Arrêt — capture douteuse")
 }
 
+enum class ScreenKind {
+    EQUIPMENT_BOX,
+    EQUIPMENT_DETAIL,
+    REUPGRADE_SCREEN,
+    POPUP,
+    UNKNOWN
+}
+
+enum class ActionButton {
+    ENHANCE,
+    REUPGRADE,
+    SECURE_UPGRADE,
+    GOLDEN_ERASER,
+    UNLOCK_SLOT,
+    CONFIRM,
+    CANCEL,
+    CLOSE,
+    BACK
+}
+
+data class OcrLineBox(
+    val text: String,
+    val centerX: Int,
+    val centerY: Int
+)
+
 data class SlotState(
     val index: Int, // 1, 2, ou 3
     val color: SlotColor = SlotColor.UNKNOWN,
@@ -113,7 +139,11 @@ data class ScanFrameData(
     val slots: List<SlotState> = listOf(SlotState(1), SlotState(2), SlotState(3)),
     val resources: ResourceStock = ResourceStock(),
     val rawOcrText: String = "",
-    val sharpnessScore: Double = 0.0
+    val sharpnessScore: Double = 0.0,
+    val screenKind: ScreenKind = ScreenKind.UNKNOWN,
+    val detectedButtons: Map<ActionButton, OcrLineBox> = emptyMap(),
+    val screenWidth: Int = 1080,
+    val screenHeight: Int = 2400
 )
 
 data class SafetyThresholds(

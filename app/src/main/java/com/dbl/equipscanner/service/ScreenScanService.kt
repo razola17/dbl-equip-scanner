@@ -27,6 +27,8 @@ import androidx.core.app.NotificationCompat
 import com.dbl.equipscanner.R
 import com.dbl.equipscanner.analysis.ScreenAnalyzer
 import com.dbl.equipscanner.data.ScannerPreferences
+import com.dbl.equipscanner.engine.AutoAction
+import com.dbl.equipscanner.engine.AutoUpgradePlanner
 import com.dbl.equipscanner.engine.DblRuleEngine
 import com.dbl.equipscanner.model.ScanStep
 import com.dbl.equipscanner.ui.MainActivity
@@ -53,6 +55,7 @@ class ScreenScanService : Service() {
     private lateinit var prefs: ScannerPreferences
     private val analyzer = ScreenAnalyzer()
     private val ruleEngine = DblRuleEngine()
+    private val autoPlanner = AutoUpgradePlanner()
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -63,6 +66,7 @@ class ScreenScanService : Service() {
     private var roiPreviewJob: Job? = null
     private var resetCounterJob: Job? = null
     private var isPaused = false
+    private var isAutoActive = false
     private var isAnalyzing = false
     private var attemptCount = 0
     private var lastObservedErasers: Int? = null
@@ -83,6 +87,10 @@ class ScreenScanService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_AUTO -> {
+                toggleAuto()
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -189,11 +197,12 @@ class ScreenScanService : Service() {
             val controller = OverlayHudController(
                 context = this,
                 onTogglePause = { togglePause() },
+                onToggleAuto = { toggleAuto() },
                 onScanNow = { triggerSingleScan() },
                 onStopService = { stopSelf() }
             )
             controller.show()
-            controller.updateGuideRoi(prefs.loadSlotRoi())
+            controller.updateGuideConfig(prefs.loadSlotRoi(), prefs.loadGridConfig())
             overlayHud = controller
         }
     }
@@ -204,7 +213,7 @@ class ScreenScanService : Service() {
             ScanStateBus.roiPreview.collectLatest { roi ->
                 if (roi != null) {
                     withContext(Dispatchers.Main) {
-                        overlayHud?.updateGuideRoi(roi)
+                        overlayHud?.updateGuideConfig(roi, prefs.loadGridConfig())
                     }
                 }
             }
@@ -234,7 +243,45 @@ class ScreenScanService : Service() {
         }
         val last = ScanStateBus.lastResult.value
         if (last != null) {
-            mainHandler.post { overlayHud?.update(last, isPaused) }
+            mainHandler.post {
+                overlayHud?.update(last, isPaused, isAutoActive, autoPlanner.statsLabel())
+            }
+        }
+    }
+
+    private fun toggleAuto() {
+        if (isAutoActive) {
+            isAutoActive = false
+            ScanStateBus.setAutoActive(false)
+            ScanStateBus.setAutoStatusText("Auto arrêté manuellement.")
+            val last = ScanStateBus.lastResult.value
+            if (last != null) {
+                mainHandler.post {
+                    overlayHud?.update(last, isPaused, false, autoPlanner.statsLabel())
+                }
+            }
+            return
+        }
+
+        if (!prefs.isAutoRiskAccepted() || !AutoUpgradeAccessibilityService.isEnabled()) {
+            ScanStateBus.setAutoStatusText(
+                "Activer l'Accessibilité et accepter l'avertissement dans l'application."
+            )
+            return
+        }
+
+        autoPlanner.reset()
+        ruleEngine.resetTimers()
+        isPaused = false
+        isAutoActive = true
+        ScanStateBus.setPaused(false)
+        ScanStateBus.setAutoActive(true)
+        ScanStateBus.setAutoStatusText("Auto en cours — ouvrez la boîte ou une fiche équipement.")
+        val last = ScanStateBus.lastResult.value
+        if (last != null) {
+            mainHandler.post {
+                overlayHud?.update(last, false, true, autoPlanner.statsLabel())
+            }
         }
     }
 
@@ -305,11 +352,65 @@ class ScreenScanService : Service() {
                 )
             }
 
+            val grid = prefs.loadGridConfig()
+            var autoStats = autoPlanner.statsLabel()
+
+            if (isAutoActive && !isPaused) {
+                val a11y = AutoUpgradeAccessibilityService.instance
+                if (a11y == null) {
+                    isAutoActive = false
+                    ScanStateBus.setAutoActive(false)
+                    result = result.copy(
+                        step = ScanStep.PAUSE,
+                        needsConfirmation = true,
+                        alertReason = "Service Accessibilité désactivé",
+                        recommendedAction = "Réactiver Accessibilité dans les paramètres Android."
+                    )
+                } else {
+                    val slotCenters = mapOf(
+                        1 to ((roi.slot1X * frame.screenWidth).toInt() to (roi.slotsY * frame.screenHeight).toInt()),
+                        2 to ((roi.slot2X * frame.screenWidth).toInt() to (roi.slotsY * frame.screenHeight).toInt()),
+                        3 to ((roi.slot3X * frame.screenWidth).toInt() to (roi.slotsY * frame.screenHeight).toInt())
+                    )
+                    when (val action = autoPlanner.nextAction(frame, result, slotCenters, grid)) {
+                        is AutoAction.Tap -> {
+                            a11y.performTap(action.x.toFloat(), action.y.toFloat())
+                            result = result.copy(recommendedAction = "AUTO : ${action.label}")
+                            ScanStateBus.setAutoStatusText(action.label)
+                        }
+                        is AutoAction.Swipe -> {
+                            a11y.performSwipe(
+                                action.startX.toFloat(), action.startY.toFloat(),
+                                action.endX.toFloat(), action.endY.toFloat(),
+                                action.durationMs
+                            )
+                            result = result.copy(recommendedAction = "AUTO : ${action.label}")
+                            ScanStateBus.setAutoStatusText(action.label)
+                        }
+                        is AutoAction.Wait -> {
+                            ScanStateBus.setAutoStatusText(action.reason)
+                        }
+                        is AutoAction.Stop -> {
+                            isAutoActive = false
+                            ScanStateBus.setAutoActive(false)
+                            ScanStateBus.setAutoStatusText(action.reason)
+                            result = result.copy(
+                                step = if (action.isCompleted) ScanStep.DIAGNOSTIC else ScanStep.PAUSE,
+                                needsConfirmation = !action.isCompleted,
+                                alertReason = action.reason,
+                                recommendedAction = if (action.isCompleted) action.reason else "Auto arrêté : vérifier puis relancer."
+                            )
+                        }
+                    }
+                    autoStats = autoPlanner.statsLabel()
+                }
+            }
+
             ScanStateBus.publishResult(result, frame.rawOcrText)
 
             withContext(Dispatchers.Main) {
-                overlayHud?.updateGuideRoi(roi)
-                overlayHud?.update(result, isPaused)
+                overlayHud?.updateGuideConfig(roi, grid)
+                overlayHud?.update(result, isPaused, isAutoActive, autoStats)
             }
         } catch (_: Exception) {
             // On ignore les frames transitoires lors des rotations ou transitions système
@@ -392,6 +493,7 @@ class ScreenScanService : Service() {
     companion object {
         const val ACTION_START = "com.dbl.equipscanner.action.START"
         const val ACTION_STOP = "com.dbl.equipscanner.action.STOP"
+        const val ACTION_TOGGLE_AUTO = "com.dbl.equipscanner.action.TOGGLE_AUTO"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 
