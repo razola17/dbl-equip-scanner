@@ -1,0 +1,422 @@
+package com.dbl.equipscanner.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.SeekBar
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.dbl.equipscanner.data.EquipmentCatalogRepository
+import com.dbl.equipscanner.data.ScannerPreferences
+import com.dbl.equipscanner.data.SlotRoiConfig
+import com.dbl.equipscanner.databinding.ActivityMainBinding
+import com.dbl.equipscanner.engine.DblRuleEngine
+import com.dbl.equipscanner.engine.EquipmentRecommender
+import com.dbl.equipscanner.service.ScanHistoryStore
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.dbl.equipscanner.model.CharacterRole
+import com.dbl.equipscanner.model.CharacterSnapshot
+import com.dbl.equipscanner.model.EquipmentCategory
+import com.dbl.equipscanner.model.EquipmentRank
+import com.dbl.equipscanner.model.EvaluationResult
+import com.dbl.equipscanner.model.ResourceStock
+import com.dbl.equipscanner.model.ScanFrameData
+import com.dbl.equipscanner.model.SlotColor
+import com.dbl.equipscanner.model.SlotState
+import com.dbl.equipscanner.service.ScanStateBus
+import com.dbl.equipscanner.service.ScreenScanService
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: ScannerPreferences
+    private lateinit var catalogRepo: EquipmentCatalogRepository
+    private val testEngine = DblRuleEngine()
+    private val recommender = EquipmentRecommender()
+    private val selectableRoles = listOf(
+        CharacterRole.MELEE,
+        CharacterRole.BLAST,
+        CharacterRole.DEFENSE,
+        CharacterRole.SUPPORT
+    )
+
+    private val overlayPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        updatePermissionUi()
+    }
+
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Facultatif mais recommandé pour voir la notification de contrôle
+    }
+
+    private val mediaProjectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            startScanService(result.resultCode, result.data!!)
+        } else {
+            Toast.makeText(this, "Capture d'écran refusée.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        prefs = ScannerPreferences(this)
+        catalogRepo = EquipmentCatalogRepository(this)
+        loadPreferencesIntoUi()
+        wireActions()
+        observeScannerState()
+        updatePermissionUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updatePermissionUi()
+    }
+
+    private fun loadPreferencesIntoUi() {
+        val thresholds = prefs.loadThresholds()
+        binding.etMinErasers.setText(thresholds.minErasers.toString())
+        binding.etMinZeniM.setText((thresholds.minZeni / 1_000_000L).toString())
+        binding.etMinSouls.setText(thresholds.minSouls.toString())
+        binding.etAwakenedGoldPct.setText(thresholds.awakenedHighGoldPercent.toString())
+        binding.etScanIntervalMs.setText(thresholds.scanIntervalMs.toString())
+        binding.etWhitelist.setText(prefs.getWhitelistRaw())
+
+        binding.switchUltraBonanza.isChecked = prefs.isForceUltraBonanza()
+        binding.switchPvpPriority.isChecked = prefs.isPvpPriorityMode()
+        binding.switchTargetGodly.isChecked =
+            thresholds.defaultPvpTargetRank == EquipmentRank.GODLY
+
+        val roi = prefs.loadSlotRoi()
+        binding.seekRoiY.progress = ((roi.slotsY * 100f).toInt() - 10).coerceIn(0, 80)
+        binding.seekS1X.progress = ((roi.slot1X * 100f).toInt() - 5).coerceIn(0, 80)
+        val spacingPct = (((roi.slot2X - roi.slot1X) * 100f).toInt()).coerceIn(5, 25)
+        binding.seekSpacingX.progress = spacingPct
+        updateRoiLabel()
+
+        val roleAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            selectableRoles.map { it.labelFr }
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        binding.spinnerRole.adapter = roleAdapter
+    }
+
+    private fun wireActions() {
+        binding.btnOverlayPerm.setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                overlayPermLauncher.launch(intent)
+            } else {
+                Toast.makeText(this, "Permission overlay déjà accordée.", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnToggleScan.setOnClickListener {
+            if (ScanStateBus.isRunning.value) {
+                stopScanService()
+            } else {
+                requestStartScan()
+            }
+        }
+
+        binding.switchUltraBonanza.setOnCheckedChangeListener { _, isChecked ->
+            prefs.setForceUltraBonanza(isChecked)
+        }
+
+        binding.switchPvpPriority.setOnCheckedChangeListener { _, isChecked ->
+            prefs.setPvpPriorityMode(isChecked)
+        }
+
+        binding.btnSaveSettings.setOnClickListener {
+            val minErasers = binding.etMinErasers.text?.toString()?.toIntOrNull() ?: 30
+            val minZeniM = binding.etMinZeniM.text?.toString()?.toLongOrNull() ?: 150L
+            val minSouls = binding.etMinSouls.text?.toString()?.toIntOrNull() ?: 500
+            val awakenedPct = binding.etAwakenedGoldPct.text?.toString()?.toIntOrNull() ?: 90
+            val intervalMs = binding.etScanIntervalMs.text?.toString()?.toLongOrNull() ?: 1200L
+            val whitelist = binding.etWhitelist.text?.toString() ?: ""
+
+            prefs.saveThresholds(
+                minErasers = minErasers,
+                minZeniMillions = minZeniM,
+                minSouls = minSouls,
+                awakenedHighGoldPct = awakenedPct,
+                scanIntervalMs = intervalMs,
+                whitelistRaw = whitelist,
+                targetGodlyForPvp = binding.switchTargetGodly.isChecked
+            )
+            Toast.makeText(this, "Seuils enregistrés.", Toast.LENGTH_SHORT).show()
+        }
+
+        val roiListener = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateRoiLabel()
+                if (fromUser) {
+                    ScanStateBus.publishRoiPreview(currentRoiFromSliders())
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        }
+        binding.seekRoiY.setOnSeekBarChangeListener(roiListener)
+        binding.seekS1X.setOnSeekBarChangeListener(roiListener)
+        binding.seekSpacingX.setOnSeekBarChangeListener(roiListener)
+
+        binding.btnSaveRoi.setOnClickListener {
+            val roi = currentRoiFromSliders()
+            prefs.saveSlotRoi(roi)
+            ScanStateBus.publishRoiPreview(roi)
+            Toast.makeText(this, "Calibration mire enregistrée.", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnTestRules.setOnClickListener {
+            runRuleSimulation()
+        }
+
+        binding.btnRecommendTop3.setOnClickListener {
+            runTop3Recommendation()
+        }
+
+        binding.btnEditCatalog.setOnClickListener {
+            showCatalogEditorDialog()
+        }
+
+        binding.btnShowHistory.setOnClickListener {
+            showHistoryDialog()
+        }
+
+        binding.btnResetAttempts.setOnClickListener {
+            ScanStateBus.requestResetAttempts()
+            Toast.makeText(this, "Compteur de tentatives remis à 0.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun currentRoiFromSliders(): SlotRoiConfig {
+        val yPct = binding.seekRoiY.progress + 10
+        val s1Pct = binding.seekS1X.progress + 5
+        val spacing = binding.seekSpacingX.progress.coerceAtLeast(5)
+        val s2Pct = (s1Pct + spacing).coerceAtMost(92)
+        val s3Pct = (s2Pct + spacing).coerceAtMost(95)
+        return SlotRoiConfig(
+            slot1X = s1Pct / 100f,
+            slot2X = s2Pct / 100f,
+            slot3X = s3Pct / 100f,
+            slotsY = yPct / 100f,
+            radiusFraction = 0.022f
+        )
+    }
+
+    private fun updateRoiLabel() {
+        val r = currentRoiFromSliders()
+        binding.tvRoiLabel.text = "Y: ${(r.slotsY * 100).toInt()}% · X: " +
+            "${(r.slot1X * 100).toInt()}% / ${(r.slot2X * 100).toInt()}% / ${(r.slot3X * 100).toInt()}%"
+    }
+
+    private fun requestStartScan() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Accordez d'abord la permission d'overlay.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    private fun startScanService(resultCode: Int, data: Intent) {
+        val intent = Intent(this, ScreenScanService::class.java).apply {
+            action = ScreenScanService.ACTION_START
+            putExtra(ScreenScanService.EXTRA_RESULT_CODE, resultCode)
+            putExtra(ScreenScanService.EXTRA_RESULT_DATA, data)
+        }
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun stopScanService() {
+        val intent = Intent(this, ScreenScanService::class.java).apply {
+            action = ScreenScanService.ACTION_STOP
+        }
+        startService(intent)
+    }
+
+    private fun observeScannerState() {
+        lifecycleScope.launch {
+            ScanStateBus.isRunning.collectLatest { running ->
+                binding.tvStatus.text = if (running) {
+                    "Statut : Scan en direct ACTIF"
+                } else {
+                    "Statut : Arrêté"
+                }
+                binding.btnToggleScan.text = if (running) "Arrêter scan" else "Démarrer scan"
+            }
+        }
+        lifecycleScope.launch {
+            ScanStateBus.lastResult.collectLatest { res ->
+                if (res != null) {
+                    binding.tvLastReport.text = formatReport(res)
+                }
+            }
+        }
+        lifecycleScope.launch {
+            ScanStateBus.attemptCount.collectLatest { count ->
+                val mod = count % 50
+                binding.tvAttemptCounter.text =
+                    "Tentatives détectées (session) : $count (prochaine pause dans ${50 - mod})"
+            }
+        }
+    }
+
+    private fun updatePermissionUi() {
+        val hasOverlay = Settings.canDrawOverlays(this)
+        binding.btnOverlayPerm.text = if (hasOverlay) "Overlay OK" else "Autoriser overlay"
+        binding.tvPermissionsHint.text = if (hasOverlay) {
+            "Overlay autorisé. Appuyez sur 'Démarrer scan' puis basculez sur DBL."
+        } else {
+            "Étape 1 : autorisez l'overlay flottant pour afficher le HUD sur le jeu."
+        }
+    }
+
+    private fun runTop3Recommendation() {
+        val role = selectableRoles.getOrElse(binding.spinnerRole.selectedItemPosition) {
+            CharacterRole.MELEE
+        }
+        val tags = binding.etRecTags.text?.toString()
+            .orEmpty()
+            .split(",", ";")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        val character = CharacterSnapshot(
+            name = "Sélection (${role.labelFr})",
+            role = role,
+            tags = tags
+        )
+        val top3 = recommender.recommendTop3(
+            character = character,
+            catalog = catalogRepo.loadCatalog(),
+            teamHasHighBaseBonus = binding.switchHighBaseBonus.isChecked
+        )
+
+        binding.tvTop3Result.text = if (top3.isEmpty()) {
+            "Aucun équipement éligible dans le catalogue (${catalogRepo.loadCatalog().size} pièces)."
+        } else {
+            top3.mapIndexed { idx, rec ->
+                "${idx + 1}. ${rec.blueprint.name} (${rec.score} pts)\n   ${rec.reason}"
+            }.joinToString("\n\n")
+        }
+    }
+
+    private fun showCatalogEditorDialog() {
+        val input = EditText(this).apply {
+            setText(catalogRepo.exportJson())
+            minLines = 10
+            maxLines = 18
+            textSize = 11f
+            setPadding(32, 24, 32, 24)
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Catalogue d'équipements (JSON)")
+            .setView(input)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                try {
+                    val count = catalogRepo.saveCatalogJson(input.text.toString())
+                    Toast.makeText(this, "Catalogue enregistré ($count équipements).", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "JSON invalide : ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton("Réinitialiser") { _, _ ->
+                catalogRepo.resetToDefault()
+                Toast.makeText(this, "Catalogue modèle restauré.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun showHistoryDialog() {
+        val entries = ScanHistoryStore.snapshot()
+        val message = if (entries.isEmpty()) {
+            "Aucun scan enregistré dans cette session."
+        } else {
+            entries.joinToString("\n\n──────────────────\n\n") { it.formatBlock() }
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Historique & OCR brut (${entries.size}/20)")
+            .setMessage(message)
+            .setNeutralButton("Vider") { _, _ ->
+                ScanHistoryStore.clear()
+                Toast.makeText(this, "Historique vidé.", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Fermer", null)
+            .show()
+    }
+
+    private fun runRuleSimulation() {
+        val sample = ScanFrameData(
+            isUltraBonanzaActive = prefs.isForceUltraBonanza(),
+            isPvpPriority = prefs.isPvpPriorityMode(),
+            character = CharacterSnapshot(name = "Goku SSJ (Test)", role = CharacterRole.MELEE),
+            equipmentName = "Équipement Unique Test!",
+            equipmentCategory = EquipmentCategory.UNIQUE,
+            currentRank = EquipmentRank.S,
+            slots = listOf(
+                SlotState(1, SlotColor.RED, 19.2, 20.0),
+                SlotState(2, SlotColor.GOLD, 16.0, 20.0),
+                SlotState(3, SlotColor.GOLD, 17.5, 20.0, isTieredUniqueSlot3 = true)
+            ),
+            resources = ResourceStock(erasers = 120, zeni = 420_000_000L, souls = 2500, chronoCrystals = 4500),
+            sharpnessScore = 120.0
+        )
+        val result = testEngine.evaluate(sample, prefs.loadThresholds())
+        binding.tvLastReport.text = formatReport(result)
+        Toast.makeText(this, "Simulation exécutée.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun formatReport(res: EvaluationResult): String = buildString {
+        appendLine("Étape : ${res.step.labelFr}")
+        appendLine("Cible : ${res.characterAndEquipSummary}")
+        appendLine("Slots : ${res.slotsSummary}")
+        appendLine("Stocks : ${res.resourcesSummary}")
+        if (!res.alertReason.isNullOrBlank()) {
+            appendLine("Alerte : ${res.alertReason}")
+        }
+        appendLine("Confirm. : ${if (res.needsConfirmation) "OUI" else "Non"}")
+        append("Action : ${res.recommendedAction}")
+        if (!res.roleAdvice.isNullOrBlank()) {
+            append("\nConseil : ${res.roleAdvice}")
+        }
+    }
+}
