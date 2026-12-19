@@ -5,11 +5,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.SeekBar
@@ -108,6 +110,7 @@ class MainActivity : AppCompatActivity() {
         binding.switchPvpPriority.isChecked = prefs.isPvpPriorityMode()
         binding.switchTargetGodly.isChecked =
             thresholds.defaultPvpTargetRank == EquipmentRank.GODLY
+        updateTargetRankButtons(thresholds.defaultPvpTargetRank == EquipmentRank.GODLY)
 
         val roi = prefs.loadSlotRoi()
         binding.seekRoiY.progress = ((roi.slotsY * 100f).toInt() - 10).coerceIn(0, 80)
@@ -133,6 +136,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun wireActions() {
+        binding.btnTargetZPlus.setOnClickListener {
+            prefs.setTargetRank(EquipmentRank.Z_PLUS)
+            binding.switchTargetGodly.isChecked = false
+            updateTargetRankButtons(false)
+            Toast.makeText(this, "Objectif : Z+", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnTargetGodly.setOnClickListener {
+            prefs.setTargetRank(EquipmentRank.GODLY)
+            binding.switchTargetGodly.isChecked = true
+            updateTargetRankButtons(true)
+            Toast.makeText(this, "Objectif : Divin", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnToggleAdvanced.setOnClickListener {
+            val show = binding.advancedContainer.visibility != View.VISIBLE
+            binding.advancedContainer.visibility = if (show) View.VISIBLE else View.GONE
+            binding.btnToggleAdvanced.text = if (show) {
+                "⚙ Réglages avancés (masquer)"
+            } else {
+                "⚙ Réglages avancés (afficher)"
+            }
+        }
+
         binding.btnOverlayPerm.setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
                 val intent = Intent(
@@ -333,6 +360,41 @@ class MainActivity : AppCompatActivity() {
             putExtra(ScreenScanService.EXTRA_RESULT_DATA, data)
         }
         ContextCompat.startForegroundService(this, intent)
+        launchDragonBallLegends()
+    }
+
+    private fun launchDragonBallLegends() {
+        val candidates = listOf(
+            "com.bandainamcoent.dblegends_ww",
+            "com.bandainamcoent.dblegends_jp"
+        )
+        for (pkg in candidates) {
+            val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(launchIntent)
+                return
+            }
+        }
+        Toast.makeText(
+            this,
+            "Barre flottante lancée ! Ouvre Dragon Ball Legends manuellement.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun updateTargetRankButtons(godlySelected: Boolean) {
+        val cyan = Color.parseColor("#00D4FF")
+        val gold = Color.parseColor("#FFD740")
+        val dark = Color.parseColor("#334155")
+        val inkDark = Color.parseColor("#0A0F18")
+        val inkLight = Color.parseColor("#F1F5F9")
+
+        binding.btnTargetZPlus.setBackgroundColor(if (godlySelected) dark else cyan)
+        binding.btnTargetZPlus.setTextColor(if (godlySelected) inkLight else inkDark)
+
+        binding.btnTargetGodly.setBackgroundColor(if (godlySelected) gold else dark)
+        binding.btnTargetGodly.setTextColor(if (godlySelected) inkDark else inkLight)
     }
 
     private fun stopScanService() {
@@ -346,11 +408,18 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             ScanStateBus.isRunning.collectLatest { running ->
                 binding.tvStatus.text = if (running) {
-                    "Statut : Scan en direct ACTIF"
+                    "Statut : Actif (barre flottante lancée)"
                 } else {
                     "Statut : Arrêté"
                 }
-                binding.btnToggleScan.text = if (running) "Arrêter scan" else "Démarrer scan"
+                binding.btnToggleScan.text = if (running) {
+                    "Arrêter la barre flottante"
+                } else {
+                    "3. DÉMARRER & OUVRIR DBL"
+                }
+                binding.btnToggleScan.setBackgroundColor(
+                    Color.parseColor(if (running) "#DC2626" else "#16A34A")
+                )
             }
         }
         lifecycleScope.launch {
@@ -381,21 +450,38 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateAutoUi(active: Boolean, statusText: String) {
         val a11yOk = AutoUpgradeAccessibilityService.isEnabled()
-        val a11yLabel = if (a11yOk) "OK" else "désactivée"
+        val a11yLabel = if (a11yOk) "OK ✅" else "à activer"
         val modeLabel = if (active) "ACTIF" else "OFF"
         val extra = if (statusText.isNotBlank()) "\n$statusText" else ""
-        binding.tvAutoStatus.text = "Accessibilité : $a11yLabel · Auto : $modeLabel$extra"
-        binding.btnEnableA11y.text = if (a11yOk) "Accessibilité OK" else "Activer Accessibilité"
+        binding.tvAutoStatus.text = "Clics auto : $modeLabel (Accessibilité : $a11yLabel)$extra"
+        binding.btnEnableA11y.text = if (a11yOk) {
+            "2. Clics automatiques OK ✅"
+        } else {
+            "2. Autoriser les clics automatiques"
+        }
+        binding.btnEnableA11y.setBackgroundColor(
+            Color.parseColor(if (a11yOk) "#15803D" else "#334155")
+        )
         binding.btnToggleAutoMain.text = if (active) "STOP AUTO" else "Lancer AUTO"
+        binding.btnToggleAutoMain.setBackgroundColor(
+            Color.parseColor(if (active) "#DC2626" else "#334155")
+        )
     }
 
     private fun updatePermissionUi() {
         val hasOverlay = Settings.canDrawOverlays(this)
-        binding.btnOverlayPerm.text = if (hasOverlay) "Overlay OK" else "Autoriser overlay"
-        binding.tvPermissionsHint.text = if (hasOverlay) {
-            "Overlay autorisé. Appuyez sur 'Démarrer scan' puis basculez sur DBL."
+        binding.btnOverlayPerm.text = if (hasOverlay) {
+            "1. Barre flottante OK ✅"
         } else {
-            "Étape 1 : autorisez l'overlay flottant pour afficher le HUD sur le jeu."
+            "1. Autoriser la barre flottante"
+        }
+        binding.btnOverlayPerm.setBackgroundColor(
+            Color.parseColor(if (hasOverlay) "#15803D" else "#334155")
+        )
+        binding.tvPermissionsHint.text = when {
+            !hasOverlay -> "Commence par l'étape 1."
+            !AutoUpgradeAccessibilityService.isEnabled() -> "Fais l'étape 2 pour activer les clics auto."
+            else -> "Tout est prêt ! Touche 3, ouvre ta boîte d'équipements, puis touche GO."
         }
         updateAutoUi(ScanStateBus.isAutoActive.value, ScanStateBus.autoStatusText.value)
     }

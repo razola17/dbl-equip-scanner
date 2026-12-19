@@ -73,6 +73,10 @@ class ScannerPreferences(context: Context) {
             .apply()
     }
 
+    fun setTargetRank(rank: EquipmentRank) {
+        prefs.edit().putString(KEY_PVP_TARGET, rank.name).apply()
+    }
+
     fun isForceUltraBonanza(): Boolean = prefs.getBoolean(KEY_FORCE_ULTRA_BONANZA, false)
     fun setForceUltraBonanza(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FORCE_ULTRA_BONANZA, enabled).apply()

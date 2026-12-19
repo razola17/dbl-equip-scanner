@@ -25,6 +25,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.dbl.equipscanner.R
+import com.dbl.equipscanner.analysis.DblOcrParser
 import com.dbl.equipscanner.analysis.ScreenAnalyzer
 import com.dbl.equipscanner.data.ScannerPreferences
 import com.dbl.equipscanner.engine.AutoAction
@@ -264,9 +265,24 @@ class ScreenScanService : Service() {
         }
 
         if (!prefs.isAutoRiskAccepted() || !AutoUpgradeAccessibilityService.isEnabled()) {
-            ScanStateBus.setAutoStatusText(
-                "Activer l'Accessibilité et accepter l'avertissement dans l'application."
+            val msg = if (!AutoUpgradeAccessibilityService.isEnabled()) {
+                "Active d'abord l'étape 2 (Accessibilité) dans l'app."
+            } else {
+                "Ouvre l'app et touche 'Lancer AUTO' 1 fois pour valider."
+            }
+            ScanStateBus.setAutoStatusText(msg)
+            val fallback = (ScanStateBus.lastResult.value ?: ruleEngine.evaluate(
+                com.dbl.equipscanner.model.ScanFrameData(),
+                prefs.loadThresholds()
+            )).copy(
+                step = ScanStep.DIAGNOSTIC,
+                needsConfirmation = true,
+                alertReason = null,
+                recommendedAction = msg
             )
+            mainHandler.post {
+                overlayHud?.update(fallback, isPaused, false, autoPlanner.statsLabel())
+            }
             return
         }
 
@@ -327,6 +343,21 @@ class ScreenScanService : Service() {
                 forceUltraBonanza = forceUltra,
                 pvpPriorityMode = pvpPriority
             )
+
+            // Si notre propre app est encore au premier plan, patienter calmement
+            if (frame.rawOcrText == DblOcrParser.OWN_APP_MARKER) {
+                val waiting = ruleEngine.evaluate(frame, thresholds).copy(
+                    step = ScanStep.DIAGNOSTIC,
+                    needsConfirmation = false,
+                    alertReason = null,
+                    recommendedAction = "Ouvre Dragon Ball Legends, puis ta boîte d'équipements."
+                )
+                withContext(Dispatchers.Main) {
+                    overlayHud?.update(waiting, isPaused, isAutoActive, autoPlanner.statsLabel())
+                }
+                return
+            }
+
             var result = ruleEngine.evaluate(frame, thresholds)
 
             // Suivi des tentatives (détecté via baisse du stock de gommes) -> pause toutes les 50

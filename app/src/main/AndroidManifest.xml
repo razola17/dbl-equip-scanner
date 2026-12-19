@@ -11,6 +11,12 @@
     <!-- Notification persistante du service (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Visibilité du package Dragon Ball Legends (Android 11+) pour lancement auto -->
+    <queries>
+        <package android:name="com.bandainamcoent.dblegends_ww" />
+        <package android:name="com.bandainamcoent.dblegends_jp" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

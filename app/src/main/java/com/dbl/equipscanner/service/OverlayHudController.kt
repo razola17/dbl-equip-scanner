@@ -36,7 +36,7 @@ class OverlayHudController(
     private var rootView: View? = null
     private var guideView: CalibrationGuideView? = null
     private var params: WindowManager.LayoutParams? = null
-    private var isCollapsed = false
+    private var isCollapsed = true
     private var isGuideVisible = false
 
     private var tvStep: TextView? = null
@@ -183,7 +183,7 @@ class OverlayHudController(
         } else {
             "Auto : OFF${if (autoStats.isNotBlank()) " · $autoStats" else ""}"
         }
-        btnAuto?.text = if (isAutoActive) "STOP AUTO" else "Lancer AUTO"
+        btnAuto?.text = if (isAutoActive) "STOP" else "GO"
         btnAuto?.setBackgroundColor(
             if (isAutoActive) Color.parseColor("#DC2626") else Color.parseColor("#16A34A")
         )

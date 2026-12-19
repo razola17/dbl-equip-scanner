@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
+import com.dbl.equipscanner.ui.TapFeedbackOverlay
 
 /**
  * Service d'accessibilité Android exécutant uniquement les gestes validés par AutoUpgradePlanner.
@@ -30,6 +31,7 @@ class AutoUpgradeAccessibilityService : AccessibilityService() {
     }
 
     fun performTap(x: Float, y: Float, durationMs: Long = 90L): Boolean {
+        TapFeedbackOverlay.showTap(this, x, y)
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -43,6 +45,7 @@ class AutoUpgradeAccessibilityService : AccessibilityService() {
         endY: Float,
         durationMs: Long = 450L
     ): Boolean {
+        TapFeedbackOverlay.showTap(this, startX, startY)
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)

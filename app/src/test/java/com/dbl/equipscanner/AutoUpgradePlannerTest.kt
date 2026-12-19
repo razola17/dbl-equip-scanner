@@ -116,4 +116,16 @@ class AutoUpgradePlannerTest {
         assertTrue(ActionButton.REUPGRADE in frame.detectedButtons)
         assertTrue(ActionButton.SECURE_UPGRADE in frame.detectedButtons)
     }
+
+    @Test
+    fun ignoresOwnAppConfigurationScreen() {
+        val frame = DblOcrParser.parse(
+            rawText = "DBL Auto Équipements\nDémarrage en 3 étapes\nCristaux du temps\nVendre",
+            detectedSlotColors = listOf(SlotColor.UNKNOWN, SlotColor.UNKNOWN, SlotColor.UNKNOWN)
+        )
+        assertEquals(DblOcrParser.OWN_APP_MARKER, frame.rawOcrText)
+        assertEquals(false, frame.isChronoSpendPrompt)
+        assertEquals(false, frame.isSellDialogVisible)
+        assertEquals(false, frame.hasBlockingPopup)
+    }
 }

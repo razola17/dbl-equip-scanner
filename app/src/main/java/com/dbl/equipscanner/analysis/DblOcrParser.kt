@@ -79,6 +79,32 @@ object DblOcrParser {
             lower.contains("ultra-bonanza")
         val isBonanza = isUltraBonanza || lower.contains("bonanza")
 
+        // Ignorer notre propre écran de configuration pour éviter de faux arrêts "CC/Vente"
+        val isOwnAppScreen = containsAny(
+            lower,
+            "dbl auto équipements",
+            "dbl auto equipements",
+            "dbl equip scanner",
+            "démarrage en 3 étapes",
+            "demarrage en 3 etapes",
+            "réglages avancés",
+            "reglages avances",
+            "autoriser la barre flottante",
+            "autoriser les clics automatiques"
+        )
+        if (isOwnAppScreen) {
+            return ScanFrameData(
+                timestampMs = timestampMs,
+                isBlurry = false,
+                hasBlockingPopup = false,
+                screenKind = ScreenKind.UNKNOWN,
+                rawOcrText = OWN_APP_MARKER,
+                sharpnessScore = sharpnessScore,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+        }
+
         val hasNetworkError = containsAny(
             lower,
             "erreur de connexion",
@@ -230,7 +256,7 @@ object DblOcrParser {
                     map.putIfAbsent(ActionButton.SECURE_UPGRADE, box)
                 containsAny(l, "gomme dorée", "gomme doree", "golden eraser", "slot remover") ->
                     map.putIfAbsent(ActionButton.GOLDEN_ERASER, box)
-                containsAny(l, "re-améliorer", "reaméliorer", "reameliorer", "relancer", "reupgrade", "batch reupgrade") ->
+                containsAny(l, "re-améliorer", "reaméliorer", "reameliorer", "re-renforcer", "tout relancer", "relancer", "reupgrade", "re-upgrade", "batch") ->
                     map.putIfAbsent(ActionButton.REUPGRADE, box)
                 containsAny(l, "débloquer", "debloquer", "unlock") ->
                     map.putIfAbsent(ActionButton.UNLOCK_SLOT, box)
@@ -238,7 +264,7 @@ object DblOcrParser {
                     map.putIfAbsent(ActionButton.ENHANCE, box)
                 containsAny(l, "annuler", "cancel", "non", "no") ->
                     map.putIfAbsent(ActionButton.CANCEL, box)
-                containsAny(l, "confirmer", "valider", "confirm", "ok", "oui", "yes", "exécuter", "executer") ->
+                containsAny(l, "confirmer", "valider", "confirm", "exécuter", "executer", "ok", "oui", "yes") ->
                     map.putIfAbsent(ActionButton.CONFIRM, box)
                 containsAny(l, "fermer", "close") ->
                     map.putIfAbsent(ActionButton.CLOSE, box)
@@ -255,15 +281,17 @@ object DblOcrParser {
         buttons: Map<ActionButton, OcrLineBox>
     ): ScreenKind = when {
         hasBlockingPopup -> ScreenKind.POPUP
-        containsAny(lower, "re-améliorer", "reameliorer", "reupgrade", "taux de réussite", "amélioration sécurisée", "amelioration securisee", "secure upgrade", "gommes utilisées") ->
+        containsAny(lower, "re-améliorer", "reameliorer", "re-renforcer", "reupgrade", "re-upgrade", "taux de réussite", "amélioration sécurisée", "amelioration securisee", "secure upgrade", "gommes utilisées", "tout relancer", "lot") ->
             ScreenKind.REUPGRADE_SCREEN
-        containsAny(lower, "emplacement 1", "emplacement 2", "emplacement 3", "slot 1", "slot 2", "slot 3") ||
+        containsAny(lower, "emplacement 1", "emplacement 2", "emplacement 3", "slot 1", "slot 2", "slot 3", "attribut", "effet") ||
             (ActionButton.REUPGRADE in buttons || ActionButton.ENHANCE in buttons) ->
             ScreenKind.EQUIPMENT_DETAIL
-        containsAny(lower, "liste d'équipements", "liste d’équipements", "équipements", "equipments", "trier", "filtrer", "filter", "sort", "capacité", "capacity") ->
+        containsAny(lower, "liste d'équipements", "liste d’équipements", "équipements", "equipements", "équip.", "equip.", "equipments", "equipment", "trier", "filtrer", "filter", "sort", "capacité", "capacity") ->
             ScreenKind.EQUIPMENT_BOX
         else -> ScreenKind.UNKNOWN
     }
+
+    const val OWN_APP_MARKER = "__OWN_APP_SCREEN__"
 
     /**
      * Extrait une quantité en gérant les séparateurs de milliers FR/EN
