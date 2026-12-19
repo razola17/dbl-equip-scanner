@@ -176,16 +176,17 @@ class DblRuleEngine {
             )
         }
 
+        val slot1Pct = slot1.fillPercent
         if (frame.equipmentCategory == EquipmentCategory.AWAKENED &&
             slot1.color == SlotColor.GOLD &&
-            slot1.fillPercent != null &&
-            slot1.fillPercent < thresholds.awakenedHighGoldPercent
+            slot1Pct != null &&
+            slot1Pct < thresholds.awakenedHighGoldPercent
         ) {
             return EvaluationResult(
                 step = ScanStep.SELECTION,
                 targetRank = targetRank,
                 needsConfirmation = true,
-                alertReason = "Éveillé Slot 1 or faible (${slot1.fillPercent}% < ${thresholds.awakenedHighGoldPercent}%)",
+                alertReason = "Éveillé Slot 1 or faible ($slot1Pct% < ${thresholds.awakenedHighGoldPercent}%)",
                 recommendedAction = "Attendre un Slot 1 or élevé ou rouge avant d'investir des gommes.",
                 characterAndEquipSummary = charEquipSummary,
                 slotsSummary = slotsSummary,
